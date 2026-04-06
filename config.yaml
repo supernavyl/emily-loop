@@ -1,0 +1,14 @@
+data_dir: ~/.emily-loop
+
+llm:
+  backend: ollama
+  model: qwen3.5:27b
+  base_url: http://localhost:11434
+  temperature: 0.3
+  max_tokens: 4096
+
+limits:
+  max_retries: 2
+  max_replans: 3
+  max_replan_depth: 2
+  replan_cooldown_seconds: 30
