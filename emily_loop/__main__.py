@@ -14,7 +14,7 @@ from emily_loop.checkpoint import CheckpointManager
 from emily_loop.failures import FailureDB
 from emily_loop.llm import create_client
 from emily_loop.loop import Loop, LoopConfig
-from emily_loop.models import PlanStatus
+from emily_loop.models import PlanStatus, StepStatus
 from emily_loop.tools import create_default_registry
 
 
@@ -65,7 +65,7 @@ async def _cmd_status(args: argparse.Namespace) -> None:
         return
 
     for plan in plans:
-        done = sum(1 for s in plan.steps if s.status == s.status.DONE)
+        done = sum(1 for s in plan.steps if s.status == StepStatus.DONE)
         print(f"[v{plan.version}] {plan.goal}")
         print(f"  Progress: {done}/{len(plan.steps)} steps")
         if plan.checkpoint:
