@@ -17,6 +17,7 @@ from emily_loop.models import (
     LoopState,
     Plan,
     PlanStatus,
+    Step,
     StepStatus,
 )
 from emily_loop.planner import Planner
@@ -76,55 +77,63 @@ class Loop:
         return await self._execute_plan(plan, start_idx)
 
     async def _execute_plan(self, plan: Plan, start_idx: int = 0) -> Plan:
-        """Execute plan steps from start_idx, handling failures."""
+        """Execute plan steps, running independent steps in parallel."""
         self._state = LoopState.EXECUTING
 
-        for i in range(start_idx, len(plan.steps)):
-            step = plan.steps[i]
-            step.status = StepStatus.RUNNING
+        while True:
+            ready = self._get_ready_steps(plan)
+            if not ready:
+                break
 
-            await self._checkpoint.append_trace(
-                plan.goal, {"event": "step_started", "step": step.id}
-            )
-
-            result = await self._executor.execute_step(step)
-            await self._checkpoint.save_step_result(plan.goal, result)
-
-            self._state = LoopState.OBSERVING
-
-            if result.success:
-                step.status = StepStatus.DONE
-                plan.checkpoint = step.id
-                await self._checkpoint.save_plan(plan)
-                await self._checkpoint.append_trace(
-                    plan.goal, {"event": "step_done", "step": step.id}
+            if len(ready) == 1:
+                # Single step — execute normally with full tracing
+                result = await self._execute_single_step(plan, ready[0])
+                if result is not None:
+                    return result  # Replan or abandon happened
+            else:
+                # Multiple independent steps — run in parallel
+                results = await asyncio.gather(
+                    *[self._executor.execute_step(step) for step in ready],
+                    return_exceptions=True,
                 )
+
+                replan_needed = False
+                for step, result in zip(ready, results):
+                    if isinstance(result, Exception):
+                        step.status = StepStatus.FAILED
+                        replan_needed = True
+                        continue
+
+                    await self._checkpoint.save_step_result(plan.goal, result)
+                    self._state = LoopState.OBSERVING
+
+                    if result.success:
+                        step.status = StepStatus.DONE
+                        plan.checkpoint = step.id
+                    else:
+                        if result.failure_type == FailureType.TRANSIENT:
+                            retried = await self._retry_step(plan, step, 0)
+                            if not retried:
+                                step.status = StepStatus.FAILED
+                                replan_needed = True
+                        else:
+                            step.status = StepStatus.FAILED
+                            replan_needed = True
+
+                await self._checkpoint.save_plan(plan)
+
+                if replan_needed:
+                    failed_idx = next(
+                        i for i, s in enumerate(plan.steps)
+                        if s.status == StepStatus.FAILED
+                    )
+                    plan = await self._handle_replan(plan, failed_idx)
+                    if plan.status == PlanStatus.ABANDONED:
+                        self._state = LoopState.FAILED
+                        return plan
+                    return await self._execute_plan(plan)
+
                 self._state = LoopState.EXECUTING
-                continue
-
-            # Failure path
-            await self._checkpoint.append_trace(
-                plan.goal,
-                {"event": "step_failed", "step": step.id, "error": result.error},
-            )
-
-            if result.failure_type == FailureType.TRANSIENT:
-                # Retry
-                retried = await self._retry_step(plan, step, i)
-                if retried:
-                    self._state = LoopState.EXECUTING
-                    continue
-
-            # Structural failure or retries exhausted -> replan
-            step.status = StepStatus.FAILED
-            plan = await self._handle_replan(plan, i)
-            if plan.status == PlanStatus.ABANDONED:
-                self._state = LoopState.FAILED
-                return plan
-
-            # Find resume point in new plan and continue
-            new_start = self._checkpoint.get_resume_index(plan)
-            return await self._execute_plan(plan, new_start)
 
         # All steps done
         plan.status = PlanStatus.DONE
@@ -132,6 +141,61 @@ class Loop:
         self._state = LoopState.SUCCESS
         logger.info("Goal completed: %s", plan.goal)
         return plan
+
+    def _get_ready_steps(self, plan: Plan) -> list[Step]:
+        """Return steps whose dependencies are all DONE and that are still PENDING."""
+        done_ids = {s.id for s in plan.steps if s.status == StepStatus.DONE}
+        return [
+            s for s in plan.steps
+            if s.status == StepStatus.PENDING
+            and all(dep in done_ids for dep in s.depends_on)
+        ]
+
+    async def _execute_single_step(self, plan: Plan, step: Step) -> Plan | None:
+        """Execute a single step with retry/replan logic. Returns Plan if replan happened, None to continue."""
+        step.status = StepStatus.RUNNING
+
+        await self._checkpoint.append_trace(
+            plan.goal, {"event": "step_started", "step": step.id}
+        )
+
+        result = await self._executor.execute_step(step)
+        await self._checkpoint.save_step_result(plan.goal, result)
+
+        self._state = LoopState.OBSERVING
+
+        if result.success:
+            step.status = StepStatus.DONE
+            plan.checkpoint = step.id
+            await self._checkpoint.save_plan(plan)
+            await self._checkpoint.append_trace(
+                plan.goal, {"event": "step_done", "step": step.id}
+            )
+            self._state = LoopState.EXECUTING
+            return None
+
+        # Failure path
+        await self._checkpoint.append_trace(
+            plan.goal,
+            {"event": "step_failed", "step": step.id, "error": result.error},
+        )
+
+        if result.failure_type == FailureType.TRANSIENT:
+            retried = await self._retry_step(plan, step, 0)
+            if retried:
+                self._state = LoopState.EXECUTING
+                return None
+
+        # Structural failure or retries exhausted -> replan
+        step.status = StepStatus.FAILED
+        failed_idx = plan.steps.index(step)
+        plan = await self._handle_replan(plan, failed_idx)
+        if plan.status == PlanStatus.ABANDONED:
+            self._state = LoopState.FAILED
+            return plan
+
+        new_start = self._checkpoint.get_resume_index(plan)
+        return await self._execute_plan(plan, new_start)
 
     async def _retry_step(self, plan: Plan, step: Any, step_idx: int) -> bool:
         """Retry a step up to max_retries times. Returns True if eventually succeeds."""
