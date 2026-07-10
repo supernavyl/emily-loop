@@ -1,4 +1,3 @@
-# ~/emily-loop/emily_loop/__main__.py
 """CLI entry point for emily-loop."""
 
 from __future__ import annotations

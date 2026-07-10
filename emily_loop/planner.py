@@ -76,6 +76,19 @@ The new steps must avoid the failure pattern. Use a DIFFERENT approach.
 """
 
 
+def _validate_plan_response(result: Any) -> None:
+    """Validate that the LLM returned a dict with a 'steps' list."""
+    if not isinstance(result, dict):
+        msg = f"LLM returned {type(result).__name__}, expected dict with 'steps' key"
+        raise ValueError(msg)
+    if "steps" not in result:
+        msg = f"LLM response missing 'steps' key, got keys: {list(result.keys())}"
+        raise ValueError(msg)
+    if not isinstance(result["steps"], list):
+        msg = f"'steps' must be a list, got {type(result['steps']).__name__}"
+        raise ValueError(msg)
+
+
 class Planner:
     """Generates and revises plans via LLM."""
 
@@ -100,6 +113,7 @@ class Planner:
 
         prompt = _PLAN_PROMPT.format(goal=goal, failure_section=failure_section)
         result = await self._llm.complete(prompt, schema=dict)
+        _validate_plan_response(result)
 
         steps = [
             Step(
@@ -146,6 +160,7 @@ class Planner:
             failure_prevention=failure.prevention,
         )
         result = await self._llm.complete(prompt, schema=dict)
+        _validate_plan_response(result)
 
         new_steps = [
             Step(

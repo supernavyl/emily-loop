@@ -1,4 +1,3 @@
-# ~/emily-loop/emily_loop/loop.py
 """Core AGI loop — plan, execute, learn, replan."""
 
 from __future__ import annotations

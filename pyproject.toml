@@ -1,7 +1,9 @@
 [project]
 name = "emily-loop"
 version = "0.1.0"
-description = "AGI kernel — plan, execute, learn from failure"
+description = "Autonomous plan–execute–learn loop for local LLMs"
+license = {file = "LICENSE"}
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28",
@@ -13,6 +15,8 @@ emily-loop = "emily_loop.__main__:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+pythonpath = ["."]
+markers = ["integration: end-to-end tests against a live loop"]
 testpaths = ["tests"]
 
 [build-system]
