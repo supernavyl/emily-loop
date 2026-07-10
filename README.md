@@ -1,5 +1,7 @@
 # emily-loop
 
+[![CI](https://github.com/supernavyl/emily-loop/actions/workflows/ci.yml/badge.svg)](https://github.com/supernavyl/emily-loop/actions/workflows/ci.yml)
+
 An autonomous plan–execute–learn loop for local LLMs. Give it a goal; it plans the steps, executes them (with parallel dispatch of independent steps), records every failure in a searchable pattern database, and feeds those learned failure patterns back into the next plan — so it stops making the same mistake twice.
 
 Built as the execution kernel for the Emily assistant project, but fully standalone.
